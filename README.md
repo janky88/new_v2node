@@ -1,4 +1,6 @@
 # v2node
+
+> **Tsubasa 非商业实验分支**：本分支包含 Tsubasa 源码（PolyForm Noncommercial 1.0.0；仅非商业用途，并非开放源码许可证）。原 v2node 文件仍按 MPL 2.0 授权；Tsubasa 目录保留其自身 LICENSE / NOTICE。任何商业使用须另行取得 Tsubasa 作者许可。本分支尚未与真实 V2Board 新接口及实际 Yamabiko 客户端验收，不可直接生产上线。节点契约及安装说明：[docs/TSUBASA.zh-CN.md](docs/TSUBASA.zh-CN.md)。
 A v2board backend base on moddified xray-core.
 一个基于修改版xray内核的V2board节点服务端。
 

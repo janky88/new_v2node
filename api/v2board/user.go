@@ -18,10 +18,11 @@ type OnlineUser struct {
 }
 
 type UserInfo struct {
-	Id          int    `json:"id" msgpack:"id"`
-	Uuid        string `json:"uuid" msgpack:"uuid"`
-	SpeedLimit  int    `json:"speed_limit" msgpack:"speed_limit"`
-	DeviceLimit int    `json:"device_limit" msgpack:"device_limit"`
+	TsubasaPassword string `json:"tsubasa_password,omitempty" msgpack:"tsubasa_password,omitempty"`
+	Id              int    `json:"id" msgpack:"id"`
+	Uuid            string `json:"uuid" msgpack:"uuid"`
+	SpeedLimit      int    `json:"speed_limit" msgpack:"speed_limit"`
+	DeviceLimit     int    `json:"device_limit" msgpack:"device_limit"`
 }
 
 type UserListBody struct {
@@ -51,6 +52,9 @@ func (c *Client) GetUserList(ctx context.Context) ([]UserInfo, error) {
 
 	if r.StatusCode() == 304 {
 		return nil, nil
+	}
+	if r.StatusCode() != 200 {
+		return nil, fmt.Errorf("user list rejected: HTTP %d", r.StatusCode())
 	}
 	userlist := &UserListBody{}
 	if strings.Contains(r.Header().Get("Content-Type"), "application/x-msgpack") {
@@ -87,6 +91,9 @@ func (c *Client) GetUserList(ctx context.Context) ([]UserInfo, error) {
 			}
 			userlist.Users = append(userlist.Users, u)
 		}
+	}
+	if userlist.Users == nil {
+		userlist.Users = []UserInfo{}
 	}
 	c.userEtag = r.Header().Get("ETag")
 	return userlist.Users, nil
@@ -158,3 +165,5 @@ func (c *Client) ReportNodeOnlineUsers(ctx context.Context, data *map[int][]stri
 
 	return nil
 }
+
+func (c *Client) InvalidateUserList() { c.userEtag = "" }

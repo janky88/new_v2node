@@ -137,6 +137,8 @@ jobs:
         run: |
           cp ${GITHUB_WORKSPACE}/README.md ./build_assets/README.md
           cp ${GITHUB_WORKSPACE}/LICENSE ./build_assets/LICENSE
+          cp ${GITHUB_WORKSPACE}/third_party/tsubasa/LICENSE ./build_assets/TSUBASA-LICENSE
+          cp ${GITHUB_WORKSPACE}/third_party/tsubasa/NOTICE ./build_assets/TSUBASA-NOTICE
           LIST=('geoip' 'geosite')
           for i in "${LIST[@]}"
           do

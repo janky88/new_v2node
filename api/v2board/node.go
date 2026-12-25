@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -31,12 +30,19 @@ type NodeInfo struct {
 	Common       *CommonNode
 }
 
+type TsubasaConfig struct {
+	Version int    `json:"version"`
+	MTU     int    `json:"mtu"`
+	Window  string `json:"window"`
+	Policy  string `json:"policy"`
+}
 type CommonNode struct {
-	Protocol   string      `json:"protocol"`
-	ListenIP   string      `json:"listen_ip"`
-	ServerPort int         `json:"server_port"`
-	Routes     []Route     `json:"routes"`
-	BaseConfig *BaseConfig `json:"base_config"`
+	Tsubasa    *TsubasaConfig `json:"tsubasa,omitempty"`
+	Protocol   string         `json:"protocol"`
+	ListenIP   string         `json:"listen_ip"`
+	ServerPort int            `json:"server_port"`
+	Routes     []Route        `json:"routes"`
+	BaseConfig *BaseConfig    `json:"base_config"`
 	//vless vmess trojan
 	Tls                  int         `json:"tls"`
 	TlsSettings          TlsSettings `json:"tls_settings"`
@@ -136,13 +142,14 @@ func (c *Client) GetNodeInfo(ctx context.Context) (node *NodeInfo, err error) {
 	if r.StatusCode() == 304 {
 		return nil, nil
 	}
+	if r.StatusCode() != 200 {
+		return nil, fmt.Errorf("node config rejected: HTTP %d", r.StatusCode())
+	}
 	hash := sha256.Sum256(r.Body())
 	newBodyHash := hex.EncodeToString(hash[:])
 	if c.responseBodyHash == newBodyHash {
 		return nil, nil
 	}
-	c.responseBodyHash = newBodyHash
-	c.nodeEtag = r.Header().Get("ETag")
 
 	if r != nil {
 		defer func() {
@@ -166,6 +173,14 @@ func (c *Client) GetNodeInfo(ctx context.Context) (node *NodeInfo, err error) {
 	case "vmess", "trojan", "hysteria2", "tuic", "anytls", "vless":
 		node.Type = cm.Protocol
 		node.Security = cm.Tls
+	case "tsubasa":
+		if cm.Tsubasa == nil || cm.Tsubasa.Version != 1 {
+			return nil, fmt.Errorf("unsupported tsubasa config version")
+		}
+		if len(cm.Routes) > 0 || cm.Tls != 0 {
+			return nil, fmt.Errorf("tsubasa v1 does not implement custom routing or TLS")
+		}
+		node.Type = cm.Protocol
 	case "shadowsocks":
 		node.Type = cm.Protocol
 		node.Security = 0
@@ -205,26 +220,41 @@ func (c *Client) GetNodeInfo(ctx context.Context) (node *NodeInfo, err error) {
 		cm.CertInfo.TlsKey = cm.TlsSettings.TlsKey
 	}
 	// set interval
+	if cm.BaseConfig == nil || cm.BaseConfig.PushInterval == nil || cm.BaseConfig.PullInterval == nil {
+		return nil, fmt.Errorf("missing base intervals")
+	}
 	node.PushInterval = intervalToTime(cm.BaseConfig.PushInterval)
 	node.PullInterval = intervalToTime(cm.BaseConfig.PullInterval)
 
+	if node.PushInterval <= 0 || node.PullInterval <= 0 {
+		return nil, fmt.Errorf("invalid node intervals")
+	}
 	node.Common = cm
+	c.responseBodyHash = newBodyHash
+	c.nodeEtag = r.Header().Get("ETag")
 
 	return node, nil
 }
 
 func intervalToTime(i interface{}) time.Duration {
-	switch reflect.TypeOf(i).Kind() {
-	case reflect.Int:
-		return time.Duration(i.(int)) * time.Second
-	case reflect.String:
-		i, _ := strconv.Atoi(i.(string))
-		return time.Duration(i) * time.Second
-	case reflect.Float64:
-		return time.Duration(i.(float64)) * time.Second
+	var n int64
+	switch v := i.(type) {
+	case int:
+		n = int64(v)
+	case string:
+		n, _ = strconv.ParseInt(v, 10, 32)
+	case float64:
+		if v < 1 || v > 86400 || v != float64(int64(v)) {
+			return 0
+		}
+		n = int64(v)
 	default:
-		return time.Duration(reflect.ValueOf(i).Int()) * time.Second
+		return 0
 	}
+	if n < 1 || n > 86400 {
+		return 0
+	}
+	return time.Duration(n) * time.Second
 }
 
 func (t TlsSettings) EffectiveServerNames() []string {

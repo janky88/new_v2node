@@ -14,4 +14,8 @@ RUN  apk --update --no-cache add tzdata ca-certificates \
 RUN mkdir /etc/v2node/
 COPY --from=builder /app/v2node /usr/local/bin
 
+COPY --from=builder /app/LICENSE /usr/share/licenses/v2node/LICENSE
+COPY --from=builder /app/third_party/tsubasa/LICENSE /usr/share/licenses/tsubasa/LICENSE
+COPY --from=builder /app/third_party/tsubasa/NOTICE /usr/share/licenses/tsubasa/NOTICE
+
 ENTRYPOINT [ "v2node", "server", "--config", "/etc/v2node/config.json"]

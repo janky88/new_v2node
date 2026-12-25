@@ -23,11 +23,12 @@ type LogConfig struct {
 }
 
 type NodeConfig struct {
-	APIHost    string `mapstructure:"ApiHost"`
-	NodeID     int    `mapstructure:"NodeID"`
-	Key        string `mapstructure:"ApiKey"`
-	Timeout    int    `mapstructure:"Timeout"`
-	RetryCount *int   `mapstructure:"RetryCount"`
+	TrafficStateDir string `mapstructure:"TrafficStateDir"`
+	APIHost         string `mapstructure:"ApiHost"`
+	NodeID          int    `mapstructure:"NodeID"`
+	Key             string `mapstructure:"ApiKey"`
+	Timeout         int    `mapstructure:"Timeout"`
+	RetryCount      *int   `mapstructure:"RetryCount"`
 }
 
 func New() *Conf {

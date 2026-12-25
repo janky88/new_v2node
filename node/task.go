@@ -55,6 +55,10 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
+		if c.tsubasa != nil {
+			c.tsubasa.Close()
+			c.apiClient.InvalidateUserList()
+		}
 		log.WithFields(log.Fields{
 			"tag": c.tag,
 			"err": err,
@@ -62,6 +66,9 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 		return nil
 	}
 	if newN != nil {
+		if c.tsubasa != nil {
+			c.tsubasa.Close()
+		}
 		log.WithFields(log.Fields{
 			"tag": c.tag,
 		}).Error("Got new node info, reload")
@@ -73,6 +80,9 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 		} else {
 			log.Panic("Reload failed")
 		}
+		if c.tsubasa != nil {
+			return nil
+		}
 	}
 	log.WithField("tag", c.tag).Debug("Node info no change")
 
@@ -82,10 +92,27 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return err
 		}
+		if c.tsubasa != nil {
+			c.tsubasa.Close()
+			c.apiClient.InvalidateUserList()
+		}
 		log.WithFields(log.Fields{
 			"tag": c.tag,
 			"err": err,
 		}).Error("Get user list failed")
+		return nil
+	}
+	if c.tsubasa != nil {
+		if newU == nil {
+			return nil
+		}
+		if err := c.applyTsubasa(newU); err != nil {
+			c.tsubasa.Close()
+			c.apiClient.InvalidateUserList()
+			log.WithField("tag", c.tag).Error("tsubasa invalid user snapshot; disabled")
+			return nil
+		}
+		c.userList = newU
 		return nil
 	}
 	// get user alive

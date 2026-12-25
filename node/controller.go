@@ -4,16 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	log "github.com/sirupsen/logrus"
 	panel "github.com/wyx2685/v2node/api/v2board"
 	"github.com/wyx2685/v2node/common/task"
 	"github.com/wyx2685/v2node/conf"
 	"github.com/wyx2685/v2node/core"
+	tsadapter "github.com/wyx2685/v2node/core/tsubasa"
 	"github.com/wyx2685/v2node/limiter"
 )
 
 type Controller struct {
+	tsubasa                 *tsadapter.Runtime
+	tsOutbox                *tsadapter.Outbox
 	server                  *core.V2Core
 	apiClient               *panel.Client
 	tag                     string
@@ -51,20 +55,27 @@ func (c *Controller) Start(x *core.V2Core) error {
 		}
 		node = c.info
 	}
+	if node.Type == "tsubasa" {
+		if err := c.apiClient.RequireTsubasaHTTPS(); err != nil {
+			return err
+		}
+	}
 	// Update user
 	c.userList, err = c.apiClient.GetUserList(context.Background())
 	if err != nil {
 		return fmt.Errorf("get user list error: %s", err)
 	}
-	if len(c.userList) == 0 {
+	if len(c.userList) == 0 && node.Type != "tsubasa" {
 		return errors.New("add users error: not have any user")
+	}
+	c.tag = node.Tag
+	if node.Type == "tsubasa" {
+		return c.startTsubasa(node)
 	}
 	c.aliveMap, err = c.apiClient.GetUserAlive(context.Background())
 	if err != nil {
 		return fmt.Errorf("failed to get user alive list: %s", err)
 	}
-	c.tag = node.Tag
-
 	// add limiter
 	l := limiter.AddLimiter(c.info.Type, c.tag, c.userList, c.aliveMap)
 	c.limiter = l
@@ -95,7 +106,9 @@ func (c *Controller) Start(x *core.V2Core) error {
 
 // Close implement the Close() function of the service interface
 func (c *Controller) Close() error {
-	limiter.DeleteLimiter(c.tag)
+	if c.tsubasa == nil {
+		limiter.DeleteLimiter(c.tag)
+	}
 	if c.nodeInfoMonitorPeriodic != nil {
 		c.nodeInfoMonitorPeriodic.Close()
 	}
@@ -104,6 +117,15 @@ func (c *Controller) Close() error {
 	}
 	if c.renewCertPeriodic != nil {
 		c.renewCertPeriodic.Close()
+	}
+	if c.tsubasa != nil {
+		c.tsubasa.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		if err := c.reportTsubasa(ctx); err != nil {
+			return fmt.Errorf("flush tsubasa traffic: %w", err)
+		}
+		return nil
 	}
 	err := c.server.DelNode(c.tag)
 	if err != nil {
