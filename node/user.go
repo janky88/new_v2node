@@ -10,6 +10,11 @@ import (
 
 func (c *Controller) reportUserTrafficTask(ctx context.Context) (err error) {
 	if c.tsubasa != nil {
+		c.tsLifecycle.Lock()
+		defer c.tsLifecycle.Unlock()
+		if c.tsClosing || ctx.Err() != nil {
+			return nil
+		}
 		if err := c.reportTsubasa(ctx); err != nil {
 			log.WithField("tag", c.tag).Warn("Tsubasa traffic pending; retry next interval")
 		}

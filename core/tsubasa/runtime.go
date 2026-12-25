@@ -218,6 +218,24 @@ func (r *Runtime) Close() {
 	r.stop()
 	r.keys = make(map[int]cachedKey)
 }
+
+// NeedsRestart detects an unexpectedly ended listener even when the panel sends HTTP 304.
+func (r *Runtime) NeedsRestart() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.peers) == 0 {
+		return false
+	}
+	if r.done == nil {
+		return true
+	}
+	select {
+	case <-r.done:
+		return true
+	default:
+		return false
+	}
+}
 func (r *Runtime) Address() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

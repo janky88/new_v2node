@@ -49,6 +49,16 @@ func (c *Controller) startTasks(node *panel.NodeInfo) {
 }
 
 func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
+	if c.tsubasa != nil {
+		c.tsLifecycle.Lock()
+		defer c.tsLifecycle.Unlock()
+		if c.tsClosing || ctx.Err() != nil {
+			return nil
+		}
+		if c.tsubasa.NeedsRestart() {
+			c.apiClient.InvalidateUserList()
+		}
+	}
 	// get node info
 	newN, err := c.apiClient.GetNodeInfo(ctx)
 	if err != nil {

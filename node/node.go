@@ -40,10 +40,13 @@ func (n *Node) Start(nodes []conf.NodeConfig, core *core.V2Core) error {
 	for i, node := range nodes {
 		err := n.controllers[i].Start(core)
 		if err != nil {
-			return fmt.Errorf("start node controller [%s-%d] error: %s",
-				node.APIHost,
-				node.NodeID,
-				err)
+			// Stop controllers that already started before returning an error.
+			for j := i - 1; j >= 0; j-- {
+				if e := n.controllers[j].Close(); e != nil {
+					log.Errorf("rollback controller failed: %v", e)
+				}
+			}
+			return fmt.Errorf("start node controller [%s-%d] error: %w", node.APIHost, node.NodeID, err)
 		}
 	}
 	return nil

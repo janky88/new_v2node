@@ -25,7 +25,7 @@ var (
 var serverCommand = cobra.Command{
 	Use:   "server",
 	Short: "Run v2node server",
-	Run:   serverHandle,
+	RunE:  serverHandle,
 	Args:  cobra.NoArgs,
 }
 
@@ -39,7 +39,7 @@ func init() {
 	command.AddCommand(&serverCommand)
 }
 
-func serverHandle(_ *cobra.Command, _ []string) {
+func serverHandle(_ *cobra.Command, _ []string) error {
 	showVersion()
 	c := conf.New()
 	err := c.LoadFromPath(config)
@@ -50,7 +50,7 @@ func serverHandle(_ *cobra.Command, _ []string) {
 	})
 	if err != nil {
 		log.WithField("err", err).Error("Load config file failed")
-		return
+		return fmt.Errorf("Load config file failed: %w", err)
 	}
 	switch c.LogConfig.Level {
 	case "debug":
@@ -84,7 +84,7 @@ func serverHandle(_ *cobra.Command, _ []string) {
 	nodes, err := node.New(c.NodeConfigs)
 	if err != nil {
 		log.WithField("err", err).Error("Get node info failed")
-		return
+		return fmt.Errorf("Get node info failed: %w", err)
 	}
 	log.Info("Got nodes info from server")
 	//core
@@ -94,7 +94,7 @@ func serverHandle(_ *cobra.Command, _ []string) {
 	err = v2core.Start(nodes.NodeInfos)
 	if err != nil {
 		log.WithField("err", err).Error("Start core failed")
-		return
+		return fmt.Errorf("Start core failed: %w", err)
 	}
 	defer func() {
 		if v2core != nil {
@@ -105,7 +105,7 @@ func serverHandle(_ *cobra.Command, _ []string) {
 	err = nodes.Start(c.NodeConfigs, v2core)
 	if err != nil {
 		log.WithField("err", err).Error("Run nodes failed")
-		return
+		return fmt.Errorf("Run nodes failed: %w", err)
 	}
 	log.Info("Nodes started")
 	defer func() {
@@ -123,7 +123,7 @@ func serverHandle(_ *cobra.Command, _ []string) {
 		})
 		if err != nil {
 			log.WithField("err", err).Error("start watch failed")
-			return
+			return fmt.Errorf("start watch failed: %w", err)
 		}
 	}
 	// clear memory
@@ -136,11 +136,11 @@ func serverHandle(_ *cobra.Command, _ []string) {
 		select {
 		case <-osSignals:
 			log.Info("收到退出信号，正在关闭程序...")
-			return
+			return nil
 		case <-reloadCh:
 			log.Info("收到重启信号，正在重新加载配置...")
 			if err := reload(config, &nodes, &v2core); err != nil {
-				log.WithField("err", err).Panic("重启失败")
+				return fmt.Errorf("reload failed: %w", err)
 			}
 			log.Info("重启成功")
 		}
@@ -203,6 +203,7 @@ func reload(config string, nodes **node.Node, v2core **core.V2Core) error {
 	}
 
 	if err := newNodes.Start(newConf.NodeConfigs, newCore); err != nil {
+		_ = newCore.Close()
 		return err
 	}
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 
 	log "github.com/sirupsen/logrus"
@@ -17,6 +18,8 @@ import (
 
 type Controller struct {
 	tsubasa                 *tsadapter.Runtime
+	tsLifecycle             sync.Mutex
+	tsClosing               bool
 	tsOutbox                *tsadapter.Outbox
 	server                  *core.V2Core
 	apiClient               *panel.Client
@@ -119,6 +122,9 @@ func (c *Controller) Close() error {
 		c.renewCertPeriodic.Close()
 	}
 	if c.tsubasa != nil {
+		c.tsLifecycle.Lock()
+		defer c.tsLifecycle.Unlock()
+		c.tsClosing = true
 		c.tsubasa.Close()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()

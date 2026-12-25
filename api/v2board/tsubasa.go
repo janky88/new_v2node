@@ -7,6 +7,7 @@ import (
 	"github.com/go-resty/resty/v2"
 	"net"
 	"net/url"
+	"time"
 )
 
 // ReportTsubasaTraffic talks to the explicitly idempotent v1 contract; never
@@ -31,7 +32,7 @@ func (c *Client) ReportTsubasaTraffic(ctx context.Context, batchID string, traff
 		data[t.UID] = []int64{t.Upload, t.Download}
 	}
 	req := map[string]any{"batch_id": batchID, "node_id": c.NodeId, "traffic": data}
-	client := resty.New().SetBaseURL(c.APIHost).SetRetryCount(0).SetRedirectPolicy(resty.NoRedirectPolicy())
+	client := resty.New().SetBaseURL(c.APIHost).SetRetryCount(0).SetTimeout(15 * time.Second).SetRedirectPolicy(resty.NoRedirectPolicy())
 	res, err := client.R().SetContext(ctx).SetHeader("Authorization", "Bearer "+c.Token).SetHeader("Content-Type", "application/json").SetBody(req).Post("/api/v2/server/tsubasa/push")
 	if err != nil {
 		return err
@@ -54,7 +55,7 @@ func (c *Client) ReportTsubasaOnline(ctx context.Context, online map[int]int) er
 	if err := c.RequireTsubasaHTTPS(); err != nil {
 		return err
 	}
-	client := resty.New().SetBaseURL(c.APIHost).SetRetryCount(0).SetRedirectPolicy(resty.NoRedirectPolicy())
+	client := resty.New().SetBaseURL(c.APIHost).SetRetryCount(0).SetTimeout(15 * time.Second).SetRedirectPolicy(resty.NoRedirectPolicy())
 	res, err := client.R().SetContext(ctx).SetHeader("Authorization", "Bearer "+c.Token).SetHeader("Content-Type", "application/json").SetBody(map[string]any{"node_id": c.NodeId, "online": online}).Post("/api/v2/server/tsubasa/alive")
 	if err != nil {
 		return err
