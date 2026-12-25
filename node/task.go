@@ -52,12 +52,12 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 	// get node info
 	newN, err := c.apiClient.GetNodeInfo(ctx)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
 		if c.tsubasa != nil {
 			c.tsubasa.Close()
 			c.apiClient.InvalidateUserList()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
 		log.WithFields(log.Fields{
 			"tag": c.tag,
@@ -89,12 +89,12 @@ func (c *Controller) nodeInfoMonitor(ctx context.Context) (err error) {
 	// get user info
 	newU, err := c.apiClient.GetUserList(ctx)
 	if err != nil {
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-			return err
-		}
 		if c.tsubasa != nil {
 			c.tsubasa.Close()
 			c.apiClient.InvalidateUserList()
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return err
 		}
 		log.WithFields(log.Fields{
 			"tag": c.tag,

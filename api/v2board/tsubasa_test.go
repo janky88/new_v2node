@@ -83,7 +83,7 @@ func TestConfigAndUserSnapshot(t *testing.T) {
 	if e != nil || u != nil {
 		t.Fatal("304 must mean unchanged", u, e)
 	}
-	route = `[{"action":"block","match":["example.test"]}]`
+	route = `[{"action":"route","match":["example.test"]}]`
 	if _, e = c.GetNodeInfo(context.Background()); e == nil {
 		t.Fatal("unsupported route silently bypassed")
 	}
@@ -96,5 +96,70 @@ func TestConfigAndUserSnapshot(t *testing.T) {
 	status = 401
 	if _, e = c.GetNodeInfo(context.Background()); e == nil {
 		t.Fatal("401 accepted")
+	}
+}
+
+func TestExplicitTsubasaAuthentication(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("token") != "" || r.Header.Get("Authorization") != "Bearer unique-fixture" || r.URL.Query().Get("node_id") != "7" {
+			t.Error("credential exposed in URL or omitted")
+		}
+		switch r.URL.Path {
+		case "/api/v2/server/config":
+			io.WriteString(w, `{"protocol":"shadowsocks","base_config":{"pull_interval":10,"push_interval":10}}`)
+		case "/api/v1/server/UniProxy/user":
+			io.WriteString(w, `{"users":[]}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c, e := New(&conf.NodeConfig{Tsubasa: true, APIHost: srv.URL, NodeID: 7, Key: "unique-fixture"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = c.GetNodeInfo(context.Background()); e == nil {
+		t.Fatal("legacy protocol accepted by explicit Tsubasa client")
+	}
+	if u, e := c.GetUserList(context.Background()); e != nil || u == nil || len(u) != 0 {
+		t.Fatal(u, e)
+	}
+	if _, e = New(&conf.NodeConfig{Tsubasa: true, APIHost: "http://example.test", Key: "unique-fixture"}); e == nil {
+		t.Fatal("insecure API accepted")
+	}
+}
+
+func TestOnlineDeviceSnapshot(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v2/server/tsubasa/alive" || r.Header.Get("Authorization") != "Bearer test-token" || r.URL.RawQuery != "" {
+			t.Error("bad online contract")
+		}
+		var req struct {
+			NodeID int         `json:"node_id"`
+			Online map[int]int `json:"online"`
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.NodeID != 7 {
+			t.Error("bad online payload")
+		}
+		if calls == 0 && (len(req.Online) != 1 || req.Online[19] != 2) {
+			t.Error("device snapshot mismatch")
+		}
+		if calls == 1 && len(req.Online) != 0 {
+			t.Error("empty snapshot must clear")
+		}
+		calls++
+		io.WriteString(w, `{"data":true}`)
+	}))
+	defer srv.Close()
+	c, e := New(&conf.NodeConfig{APIHost: srv.URL, NodeID: 7, Key: "test-token"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = c.ReportTsubasaOnline(context.Background(), map[int]int{19: 2}); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.ReportTsubasaOnline(context.Background(), map[int]int{}); e != nil {
+		t.Fatal(e)
 	}
 }

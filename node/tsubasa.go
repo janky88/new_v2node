@@ -28,7 +28,15 @@ func (c *Controller) startTsubasa(node *panel.NodeInfo) error {
 	if conf == nil {
 		return fmt.Errorf("tsubasa: missing settings")
 	}
-	r := tsadapter.New(tsadapter.Options{Address: net.JoinHostPort(node.Common.ListenIP, strconv.Itoa(node.Common.ServerPort)), MTU: conf.MTU, Window: conf.Window, Policy: conf.Policy})
+	rules := make([]tsadapter.BlockRule, 0, len(node.Common.Routes))
+	for _, rule := range node.Common.Routes {
+		rules = append(rules, tsadapter.BlockRule{Action: rule.Action, Match: rule.Match})
+	}
+	blocks, err := tsadapter.CompileBlockRules(rules)
+	if err != nil {
+		return err
+	}
+	r := tsadapter.New(tsadapter.Options{Blocks: blocks, Address: net.JoinHostPort(node.Common.ListenIP, strconv.Itoa(node.Common.ServerPort)), MTU: conf.MTU, Window: conf.Window, Policy: conf.Policy})
 	c.tsubasa = r
 	c.tsOutbox = o
 	if err := c.applyTsubasa(c.userList); err != nil {

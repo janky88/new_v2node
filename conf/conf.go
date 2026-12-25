@@ -23,6 +23,7 @@ type LogConfig struct {
 }
 
 type NodeConfig struct {
+	Tsubasa         bool   `mapstructure:"Tsubasa"`
 	TrafficStateDir string `mapstructure:"TrafficStateDir"`
 	APIHost         string `mapstructure:"ApiHost"`
 	NodeID          int    `mapstructure:"NodeID"`

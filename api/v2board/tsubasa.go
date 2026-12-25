@@ -48,3 +48,25 @@ func (c *Client) ReportTsubasaTraffic(ctx context.Context, batchID string, traff
 	}
 	return nil
 }
+
+// ReportTsubasaOnline reports active-flow device counts, not raw IP addresses.
+func (c *Client) ReportTsubasaOnline(ctx context.Context, online map[int]int) error {
+	if err := c.RequireTsubasaHTTPS(); err != nil {
+		return err
+	}
+	client := resty.New().SetBaseURL(c.APIHost).SetRetryCount(0).SetRedirectPolicy(resty.NoRedirectPolicy())
+	res, err := client.R().SetContext(ctx).SetHeader("Authorization", "Bearer "+c.Token).SetHeader("Content-Type", "application/json").SetBody(map[string]any{"node_id": c.NodeId, "online": online}).Post("/api/v2/server/tsubasa/alive")
+	if err != nil {
+		return err
+	}
+	if res == nil || res.StatusCode() != 200 {
+		return fmt.Errorf("tsubasa online update rejected")
+	}
+	var ack struct {
+		Data bool `json:"data"`
+	}
+	if json.Unmarshal(res.Body(), &ack) != nil || !ack.Data {
+		return fmt.Errorf("tsubasa online acknowledgement invalid")
+	}
+	return nil
+}

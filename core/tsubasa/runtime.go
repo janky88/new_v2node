@@ -30,10 +30,15 @@ type Traffic struct {
 }
 type Options struct {
 	Address        string
+	Blocks         *BlockList
 	MTU            int
 	Window, Policy string
 	Idle           time.Duration
 	DialTimeout    time.Duration
+}
+type cachedKey struct {
+	password string
+	psk      []byte
 }
 type account struct {
 	Peer
@@ -45,6 +50,8 @@ type Runtime struct {
 	applyMu sync.Mutex
 	mu      sync.Mutex
 	peers   map[int]*account
+	keys    map[int]cachedKey        // protected by applyMu, current credentials only
+	derive  func(...string) [][]byte // test instrumentation; defaults to upstream Argon2id
 	active  map[*countConn]struct{}
 	traffic map[int]Traffic
 	cancel  context.CancelFunc
@@ -66,7 +73,7 @@ func New(opt Options) *Runtime {
 	if opt.DialTimeout <= 0 {
 		opt.DialTimeout = 10 * time.Second
 	}
-	return &Runtime{opt: opt, peers: make(map[int]*account), active: make(map[*countConn]struct{}), traffic: make(map[int]Traffic)}
+	return &Runtime{opt: opt, peers: make(map[int]*account), active: make(map[*countConn]struct{}), traffic: make(map[int]Traffic), keys: make(map[int]cachedKey), derive: crypto.DerivePSKs}
 }
 func (r *Runtime) config(peers []Peer) (relay.Config, error) {
 	if len(peers) > Capacity {
@@ -83,16 +90,36 @@ func (r *Runtime) config(peers []Peer) (relay.Config, error) {
 	cfg := relay.Config{Win: win, Policy: pol, MaxWire: r.opt.MTU, Idle: r.opt.Idle, Transport: "udp", Streams: true, Dial: r.open}
 	seenUID := map[int]bool{}
 	seenKey := map[string]bool{}
+	keys := make(map[int]cachedKey, len(peers))
+	var missing []Peer
+	var passwords []string
 	for _, p := range peers {
 		if p.UID <= 0 || len(p.Password) < 32 || len(p.Password) > 256 || p.SpeedLimit < 0 || p.SpeedLimit > 100000 || p.DeviceLimit < 0 || seenUID[p.UID] || seenKey[p.Password] {
 			return relay.Config{}, errors.New("tsubasa: invalid or duplicate peer credential/limits")
 		}
 		seenUID[p.UID] = true
 		seenKey[p.Password] = true
-		cfg.Peers = append(cfg.Peers, relay.Peer{Name: strconv.Itoa(p.UID), PSK: crypto.DerivePSK(p.Password), StreamsOnly: true})
+		if k, ok := r.keys[p.UID]; ok && k.password == p.Password {
+			keys[p.UID] = k
+		} else {
+			missing = append(missing, p)
+			passwords = append(passwords, p.Password)
+		}
+	}
+	// Do not repeat Argon2 for unchanged credentials every poll or limit
+	// change. Batch-new keys using upstream's unchanged KDF and memory bound.
+	for i, psk := range r.derive(passwords...) {
+		p := missing[i]
+		keys[p.UID] = cachedKey{password: p.Password, psk: psk}
+	}
+	for _, p := range peers {
+		cfg.Peers = append(cfg.Peers, relay.Peer{Name: strconv.Itoa(p.UID), PSK: keys[p.UID].psk, StreamsOnly: true})
 	}
 	if len(peers) > 0 {
 		err = cfg.Validate()
+	}
+	if err == nil {
+		r.keys = keys
 	}
 	return cfg, err
 }
@@ -185,7 +212,12 @@ func (r *Runtime) stop() {
 		<-done
 	}
 }
-func (r *Runtime) Close() { r.applyMu.Lock(); defer r.applyMu.Unlock(); r.stop() }
+func (r *Runtime) Close() {
+	r.applyMu.Lock()
+	defer r.applyMu.Unlock()
+	r.stop()
+	r.keys = make(map[int]cachedKey)
+}
 func (r *Runtime) Address() string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -216,6 +248,9 @@ func (r *Runtime) dialPublic(ctx context.Context, network, target string) (net.C
 	if err != nil || p < 1 || p > 65535 {
 		return nil, errors.New("invalid destination port")
 	}
+	if r.opt.Blocks.HostBlocked(host, p) {
+		return nil, errors.New("destination blocked by routing policy")
+	}
 	var ips []netip.Addr
 	if ip, e := netip.ParseAddr(host); e == nil {
 		ips = []netip.Addr{ip}
@@ -226,7 +261,7 @@ func (r *Runtime) dialPublic(ctx context.Context, network, target string) (net.C
 		}
 	}
 	for _, ip := range ips {
-		if !publicTarget(ip) {
+		if !publicTarget(ip) || r.opt.Blocks.IPBlocked(ip) {
 			return nil, errors.New("destination not public")
 		}
 	}

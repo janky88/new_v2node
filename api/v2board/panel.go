@@ -3,6 +3,8 @@ package panel
 import (
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 // Panel is the interface for different panel's api.
 
 type Client struct {
+	Tsubasa          bool
 	client           *resty.Client
 	APIHost          string
 	Token            string
@@ -49,12 +52,22 @@ func New(c *conf.NodeConfig) (*Client, error) {
 	})
 	client.SetBaseURL(c.APIHost)
 	// set params
-	client.SetQueryParams(map[string]string{
-		"node_type": "v2node",
-		"node_id":   strconv.Itoa(c.NodeID),
-		"token":     c.Key,
-	})
+	if c.Tsubasa {
+		u, err := url.Parse(c.APIHost)
+		if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && net.ParseIP(u.Hostname()) != nil && net.ParseIP(u.Hostname()).IsLoopback())) {
+			return nil, fmt.Errorf("tsubasa credentials require HTTPS")
+		}
+		client.SetHeader("Authorization", "Bearer "+c.Key).SetRedirectPolicy(resty.NoRedirectPolicy())
+		client.SetQueryParams(map[string]string{"node_type": "v2node", "node_id": strconv.Itoa(c.NodeID)})
+	} else {
+		client.SetQueryParams(map[string]string{
+			"node_type": "v2node",
+			"node_id":   strconv.Itoa(c.NodeID),
+			"token":     c.Key,
+		})
+	}
 	return &Client{
+		Tsubasa:  c.Tsubasa,
 		client:   client,
 		Token:    c.Key,
 		APIHost:  c.APIHost,

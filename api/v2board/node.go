@@ -169,6 +169,9 @@ func (c *Client) GetNodeInfo(ctx context.Context) (node *NodeInfo, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("decode node params error: %s", err)
 	}
+	if c.Tsubasa && cm.Protocol != "tsubasa" {
+		return nil, fmt.Errorf("explicit Tsubasa node received incompatible protocol")
+	}
 	switch cm.Protocol {
 	case "vmess", "trojan", "hysteria2", "tuic", "anytls", "vless":
 		node.Type = cm.Protocol
@@ -177,8 +180,13 @@ func (c *Client) GetNodeInfo(ctx context.Context) (node *NodeInfo, err error) {
 		if cm.Tsubasa == nil || cm.Tsubasa.Version != 1 {
 			return nil, fmt.Errorf("unsupported tsubasa config version")
 		}
-		if len(cm.Routes) > 0 || cm.Tls != 0 {
-			return nil, fmt.Errorf("tsubasa v1 does not implement custom routing or TLS")
+		if cm.Tls != 0 {
+			return nil, fmt.Errorf("tsubasa does not implement TLS")
+		}
+		for _, route := range cm.Routes {
+			if route.Action != "block" && route.Action != "block_ip" && route.Action != "block_port" {
+				return nil, fmt.Errorf("unsupported tsubasa route action")
+			}
 		}
 		node.Type = cm.Protocol
 	case "shadowsocks":

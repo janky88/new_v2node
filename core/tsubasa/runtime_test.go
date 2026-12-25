@@ -7,9 +7,13 @@ import (
 	"github.com/AFK-in-RL/tsubasa/crypto"
 	"github.com/AFK-in-RL/tsubasa/relay"
 	"github.com/AFK-in-RL/tsubasa/sizing"
+	"github.com/AFK-in-RL/tsubasa/subscribe"
+	panel "github.com/wyx2685/v2node/api/v2board"
+	"github.com/wyx2685/v2node/conf"
 	"io"
 	"net"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -123,6 +127,39 @@ func TestRealTCPUDPAndRevocation(t *testing.T) {
 		return d.DialContext(ctx, n, udp.LocalAddr().String())
 	}
 	peers := []Peer{{UID: 11, Password: strings.Repeat("a", 32)}, {UID: 22, Password: strings.Repeat("b", 32)}}
+	// Optional actual PHP/Laravel HTTPS fixture. Test-only local TCP/UDP
+	// targets stay pinned by the injected dialer, not accessible in production.
+	var api *panel.Client
+	if endpoint := os.Getenv("TSUBASA_FIXTURE_URL"); endpoint != "" {
+		u, err := url.Parse(endpoint)
+		if err != nil || u.Scheme != "https" || u.Hostname() != "127.0.0.1" {
+			t.Fatal("fixture HTTPS loopback required")
+		}
+		api, err = panel.New(&conf.NodeConfig{Tsubasa: true, APIHost: endpoint, NodeID: 1, Key: strings.Repeat("a", 64)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := api.GetNodeInfo(ctx)
+		if err != nil || n == nil || n.Type != "tsubasa" {
+			t.Fatal("actual PHP config", n, err)
+		}
+		users, err := api.GetUserList(ctx)
+		if err != nil || len(users) != 2 {
+			t.Fatal("actual PHP user API", len(users), err)
+		}
+		peers = nil
+		for i, user := range users {
+			peers = append(peers, Peer{UID: user.Id, Password: user.TsubasaPassword, SpeedLimit: user.SpeedLimit, DeviceLimit: user.DeviceLimit})
+			sub, err := subscribe.Fetch(ctx, endpoint+"/api/v1/client/tsubasa?token="+strings.Repeat(string(rune('1'+i)), 32))
+			if err != nil || len(sub) != 1 || sub[0].Password != user.TsubasaPassword || sub[0].Transport != "udp" {
+				t.Fatal("actual dedicated PHP subscription mismatch", err)
+			}
+		}
+		if unchanged, err := api.GetUserList(ctx); err != nil || unchanged != nil {
+			t.Fatal("actual 304 ETag contract", err)
+		}
+		t.Log("actual HTTPS PHP config, independent user credentials, dedicated upstream subscription parsed, ETag 304")
+	}
 	if e = r.Apply(peers); e != nil {
 		t.Fatal(e)
 	}
@@ -183,6 +220,60 @@ func TestRealTCPUDPAndRevocation(t *testing.T) {
 		if got[p.UID].Upload != n || got[p.UID].Download != n {
 			t.Fatalf("bad accounting uid %d: %+v", p.UID, got[p.UID])
 		}
+	}
+	if api != nil {
+		dir := t.TempDir()
+		if e := os.Chmod(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+		path := filepath.Join(dir, "pending.json")
+		o, e := NewOutbox(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		convert := func(b Batch) []panel.UserTraffic {
+			var out []panel.UserTraffic
+			for _, x := range b.Traffic {
+				out = append(out, panel.UserTraffic{UID: x.UID, Upload: x.Upload, Download: x.Download})
+			}
+			return out
+		}
+		var id string
+		if e = o.Flush(r, func(b Batch) error {
+			id = b.ID
+			if e := api.ReportTsubasaTraffic(ctx, b.ID, convert(b)); e != nil {
+				t.Fatal("actual PHP first ACK", e)
+			}
+			return errors.New("fixture simulated lost acknowledgement after actual DB commit")
+		}); e == nil {
+			t.Fatal("fixture should retain batch")
+		}
+		o, e = NewOutbox(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		canceled, cancel := context.WithCancel(ctx)
+		cancel()
+		if e = o.Flush(r, func(b Batch) error {
+			if b.ID != id {
+				t.Fatal("batch ID changed")
+			}
+			return api.ReportTsubasaTraffic(canceled, b.ID, convert(b))
+		}); e == nil {
+			t.Fatal("canceled HTTP unexpectedly acknowledged")
+		}
+		if e = o.Flush(r, func(b Batch) error {
+			if b.ID != id {
+				t.Fatal("batch ID changed after failure")
+			}
+			return api.ReportTsubasaTraffic(ctx, b.ID, convert(b))
+		}); e != nil {
+			t.Fatal("actual PHP retry", e)
+		}
+		if e = api.ReportTsubasaOnline(ctx, map[int]int{}); e != nil {
+			t.Fatal("actual PHP online snapshot", e)
+		}
+		t.Log("real upstream TCP+UDP two UIDs, actual PHP ACK, canceled retry retained, same batch retried exactly")
 	}
 	// Reconfigure a fixed port and prove removed credentials fail while the remaining user can authenticate.
 	r.opt.Address = addr.String()

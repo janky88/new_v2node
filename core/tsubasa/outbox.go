@@ -95,6 +95,45 @@ func (o *Outbox) persist(p []Batch) error {
 	return syncDir(filepath.Dir(o.path))
 }
 
+// Panel contract bounds each request to 50 distinct UIDs and 1 TiB per
+// direction per UID. Preserve all bytes even after a long reporting outage.
+const maxBatchBytes int64 = 1 << 40
+
+func splitBatches(traffic []Traffic) ([]Batch, error) {
+	remain := append([]Traffic(nil), traffic...)
+	var batches []Batch
+	for len(remain) > 0 {
+		var send, next []Traffic
+		for _, t := range remain {
+			if t.UID <= 0 || t.Upload < 0 || t.Download < 0 {
+				return nil, errors.New("invalid traffic counters")
+			}
+			if len(send) >= Capacity {
+				next = append(next, t)
+				continue
+			}
+			u, d := min(t.Upload, maxBatchBytes), min(t.Download, maxBatchBytes)
+			if u != 0 || d != 0 {
+				send = append(send, Traffic{UID: t.UID, Upload: u, Download: d})
+			}
+			t.Upload -= u
+			t.Download -= d
+			if t.Upload != 0 || t.Download != 0 {
+				next = append(next, t)
+			}
+		}
+		if len(send) > 0 {
+			var id [16]byte
+			if _, err := rand.Read(id[:]); err != nil {
+				return nil, err
+			}
+			batches = append(batches, Batch{ID: hex.EncodeToString(id[:]), Traffic: send})
+		}
+		remain = next
+	}
+	return batches, nil
+}
+
 // Flush moves bytes to durable storage before they are removed from memory,
 // sends the same batch ID until precisely acknowledged, and never discards
 // an unconfirmed batch. A crash may lose bytes not yet snapshotted.
@@ -105,12 +144,11 @@ func (o *Outbox) Flush(r *Runtime, send func(Batch) error) error {
 	t := r.Snapshot()
 	if len(t) > 0 {
 		sort.Slice(t, func(i, j int) bool { return t[i].UID < t[j].UID })
-		var b [16]byte
-		if _, err := rand.Read(b[:]); err != nil {
+		batches, err := splitBatches(t)
+		if err != nil {
 			return err
 		}
-		batch := Batch{ID: hex.EncodeToString(b[:]), Traffic: t}
-		pending := append(append([]Batch(nil), o.pending...), batch)
+		pending := append(append([]Batch(nil), o.pending...), batches...)
 		if err := o.persist(pending); err != nil {
 			return fmt.Errorf("persist traffic: %w", err)
 		}

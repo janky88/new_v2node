@@ -1,0 +1,33 @@
+name: Tsubasa validation artifacts (no Release publication)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+      - name: Native tests
+        if: matrix.arch == 'amd64'
+        run: GOEXPERIMENT=jsonv2 go test -count=1 ./...
+      - name: Build dedicated Tsubasa tar and checksum
+        env:
+          GOOS: linux
+          GOARCH: ${{ matrix.arch }}
+        run: |
+          bash script/build-tsubasa-release.sh
+          cd dist
+          sha256sum -c "v2node-tsubasa-linux-$GOARCH.tar.gz.sha256"
+          test "$(tar -tzf "v2node-tsubasa-linux-$GOARCH.tar.gz" | sort | tr '\n' ' ')" = 'TSUBASA-LICENSE TSUBASA-NOTICE V2NODE-LICENSE v2node '
+      - uses: actions/upload-artifact@v6
+        with:
+          name: tsubasa-validation-linux-${{ matrix.arch }}
+          path: dist/v2node-tsubasa-linux-*

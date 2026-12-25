@@ -13,6 +13,15 @@ func (c *Controller) reportUserTrafficTask(ctx context.Context) (err error) {
 		if err := c.reportTsubasa(ctx); err != nil {
 			log.WithField("tag", c.tag).Warn("Tsubasa traffic pending; retry next interval")
 		}
+		online := map[int]int{}
+		for uid, ips := range c.tsubasa.Online() {
+			online[uid] = len(ips)
+		}
+		if ctx.Err() == nil {
+			if err := c.apiClient.ReportTsubasaOnline(ctx, online); err != nil {
+				log.WithField("tag", c.tag).Warn("Tsubasa online report rejected")
+			}
+		}
 		return nil
 	}
 	var reportmin = 0

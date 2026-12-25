@@ -1,15 +1,25 @@
-# v2node Tsubasa 节点端实验版（非商业）
-基线 v2node 17525a0；third_party/tsubasa 为 d6cf4c0 的完整源码（保留 PolyForm-Noncommercial-1.0.0 LICENSE/NOTICE）。V2Board c53d767d 原版未修改；本项目目前不是可直接适配原版面板的生产包。
-## 最小协议及边界
-- 独立 UDP streams-only 服务，Tsubasa TCP 流、UDP datagram，不开 TUN、不设共享 PSK、拒绝内层 IP 包；默认普通 UDP，不提供 FakeTCP、混淆伪装或其它传输扩展。
-- 一个现有 Nodes[]/NodeID 对应一个独立 UDP 端口、最多 50 个 UID。500 位注册用户需要后端固定分配 10 个 NodeID/shard，每个用户只分配一个独立凭据；不把所有 500 放到同一个 listener。面板需负责分配及生成匹配客户端订阅。
-- 凭据单独的 tsubasa_password，不能回退 UUID；每个节点需独立密码，至少 32 字节随机值。无有效用户名单关闭 listener。用户表变化时重新启动此 shard，现有该 shard 用户连接会中断；非实时无感热更新。
-- v1 目前仅公网 TCP/UDP 直连，若面板返回自定义 routes/TLS 则拒绝启动，严禁默默绕过规则。拒绝本机、内网、链路本地、保留地址，解析后校验所有 IP，使用已解析字面地址连接。设备限制按本 shard 活动流源 IP（不是全局；需要面板分配/在线契约）。核对实际手机号客户端与真实网络前，不可宣称兼容所有客户端。
-## 控制面契约（待 V2Board 实现）
-现有 GET /api/v2/server/config 增加 protocol=tsubasa 及 tsubasa={version:1,mtu:1452,window:"auto",policy:"auto"}，listen_ip/server_port/base_config 按现有契约返回。传统 TLS/路由配置必须为空。GET /api/v1/server/UniProxy/user 的 JSON/MessagePack 每用户新增 tsubasa_password，ID 独立，200 users=[] 明确撤销全部；304 表示未变化。
-新 POST /api/v2/server/tsubasa/push：HTTPS + Authorization: Bearer <node-token>；JSON {batch_id:"32 hex",node_id:整数,traffic:{"uid":[up,down]}}。面板必须验证 nodeToken 只对应 node_id 并对 batch_id 的重复提交原子去重，随后仅在记账成功后回复 HTTP 200 {"data":true,"batch_id":"原值"}。不允许转发到原 UniProxy push（没有批次幂等）。按实际已读/写业务字节计量，不计加密/FEC；服务器 IP/地域等内容不参与账务。
-NodeConfig 新增绝对路径 TrafficStateDir（专用 0700 工作目录），每个 NodeID 持久化独立 outbox，网络错误仍保留并在下次定时重试。进程强杀会有尚未快照的内存计数丢失，正式上线前需要确定结算周期及更强持久化策略；磁盘损坏不可被确认成上报成功。
-## 测试
-Go 1.27.3+，使用 go mod download、go test ./...、GOEXPERIMENT=jsonv2 go build。core/tsubasa 的测试只使用回环模拟目标、真实 upstream client/server；本地测试注入函数不暴露配置开关。
-## 发布和安装
-保留根 MPL2 LICENSE 和第三方 LICENSE/NOTICE。先在真实 V2Board 独立测试站补齐接口和权限、统计入库、订阅；本仓库不创建 GitHub、不直接上线。未来发版使用 script/build-tsubasa-release.sh 和 script/install-tsubasa.sh。默认仅预检，安装需明确 --apply，需固定 repo、tag、独立传递的 SHA-256，脚本不修改配置或服务、不自动打开防火墙。
+# Tsubasa 节点适配（开发测试，非商业）
+
+基线 v2node 17525a0，Tsubasa d6cf4c0（内嵌完整源码及原许可）；V2Board c53d767d 的独立二开由单独源码交付。原版 Composer 安全审计拦截 Laravel 8、Symfony YAML4 和 Carbon2；保持原依赖、安全设置不变。Laravel12+SQLite 独立实际接口验收不是升级方案。
+
+## 控制面与数据面
+
+- `NodeConfig.Tsubasa: true` 时使用 HTTPS 和 Authorization: Bearer 独立节点令牌（URL query 不带 token）；`ApiHost`、`NodeID`、`ApiKey`、绝对 0700 `TrafficStateDir` 分别配置。原协议不变。
+- GET /api/v2/server/config 返回 protocol=tsubasa、tsubasa={version:1,mtu:1452,window:"auto",policy:"auto"}、listen_ip、server_port、base_config。GET /api/v1/server/UniProxy/user 返回具有独立 tsubasa_password 的 UID 快照。200 users=[] 关闭监听，304 未变化。失信或超时关闭 listener；用户快照变更时重启本 shard，活动连接会暂时中断。Argon2id 完整保持上游参数，批量派生，只重算变化凭据。
+- POST /api/v2/server/tsubasa/push：HTTPS Bearer；JSON {batch_id:"32 hex",node_id:整数,traffic:{"uid":[up,down]}}。每批≤50个用户名，每方向每人≤1 TiB；积压自动分批，对原始字节守恒。只有 HTTP 200 {"data":true,"batch_id":"原值"} 才确认；原 UniProxy push 不做降级。
+- POST /api/v2/server/tsubasa/alive：HTTPS Bearer；JSON {node_id:整数,online:{"uid":活动连接源IP数}}，不发送 IP 本身；空名单清空在线统计。当前 shard 本地设备限制，不是所有节点跨协议全局设备限额。
+- 专用客户端 /api/v1/client/tsubasa 或明确 flag=tsubasa|yamabiko 仅输出 Tsubasa，普通订阅不包含它。实际上游 Go parser 已验证，手机端 Yamabiko 未验收。
+- Tsubasa streams-only 普通公网 TCP/UDP，拒绝内层 IP、内网、保留地址。DNS 后验证全部地址并固定字面地址。支持 block（plain/domain/full/regexp）、block_ip（地址/CIDR）、block_port（端口/范围）；GeoSite/GeoIP、未知路由动作、协议嗅探、FakeTCP/混淆、传统 TLS 不支持且不绕过配置。
+- 500注册账户按10独立 NodeID/UDP端口、每片50，每 UID 独立密码，原上游认证上限64不动。禁用片保留历史分配，便于已发生流量结算。当前没有单逻辑节点自动启动外部主机实例、无无感热更；容量与路由必须实际配置。
+- 数据计量为实际成功业务读写字节，不计 FEC/加密开销。未 ACK 的批次保留在私有 outbox，过程崩溃前尚未快照的内存字节可能丢失，永久存储故障不能声称收费成功。
+
+## 已完成隔离验收
+
+真实上游 Go client TCP、UDP (两 UID 120/120、122/122 原始字节)，通过真实 PHP 路由和本地 HTTPS 发 batch，模拟确认丢失/取消后相同 ID 重试；SQLite v2_user 扣除 150% 后分别 180/180、183/183，原统计保持120/120、122/122，server242/242，仅1条收据。500分配、501溢出、密钥独立与稳定、撤销、禁用、身份变更、跨片拒绝、冲突、事务回滚等在独立实际服务组件夹具验证。Go 测试还包括真实旧 VLESS loopback。
+
+原版 Laravel8 + MySQL/MariaDB/Webman + 旧管理 UI 仍需要独立完整验收；MariaDB 本地 Unix socket 启动受当前沙箱限制。正式生产不得用独立 Laravel12 夹具替代完整网站，也不得关闭 Composer 安全审计。
+
+## 交付与验证
+Go 1.27.3+：`GOEXPERIMENT=jsonv2 go test -count=1 ./...`。进一步的 opt-in 500凭据/150实际并发本地测试：`TSUBASA_SCALE_TEST=1 GOEXPERIMENT=jsonv2 go test -v -run '^TestTenShards150Online$' -timeout=10m ./core/tsubasa`。隔离实测10个UDP实例、500个独立真实Argon2id凭据、150客户端同时TCP echo各64/64字节，62.72秒通过。认证初始 Argon2id 开销较高，实际服务器硬件负载须实测。开发者 HTTP fixture 位于单独 V2Board 源包中。
+
+`script/build-tsubasa-release.sh` 生成 Linux amd64/arm64 专用 tar.gz 和 SHA-256；独立手动 CI 只生成 artifacts。此测试版未发布固定 tag 或 Release，故一键安装脚本不会默认拉取远端，也不会自动修改服务。根 MPL2 LICENSE 与第三方 PolyForm Noncommercial LICENSE/NOTICE 必须保留，非商业限制不变。
