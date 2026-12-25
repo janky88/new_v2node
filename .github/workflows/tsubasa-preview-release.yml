@@ -1,0 +1,32 @@
+name: Tsubasa preview binaries
+on:
+  push:
+    branches: [main]
+    paths: [script/install-tsubasa-oneclick.sh, .github/workflows/tsubasa-preview-release.yml]
+permissions:
+  contents: write
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: 16d53564b10b4960acf09ca9ab03d6eef6712095
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.27.5'
+      - name: Test
+        run: GOEXPERIMENT=jsonv2 go test -count=1 ./...
+      - name: Build Linux packages
+        run: |
+          GOOS=linux GOARCH=amd64 bash script/build-tsubasa-release.sh
+          GOOS=linux GOARCH=arm64 bash script/build-tsubasa-release.sh
+          (cd dist; sha256sum -c *.sha256)
+      - name: Publish preview tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create tsubasa-preview-install-v1 dist/v2node-tsubasa-linux-* \
+            --target 16d53564b10b4960acf09ca9ab03d6eef6712095 --prerelease \
+            --title 'Tsubasa installer preview v1' \
+            --notes 'Noncommercial development preview. Linux amd64/arm64. Production deployment not yet accepted.'

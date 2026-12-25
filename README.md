@@ -2,7 +2,7 @@
 
 基于 [wyx2685/v2node](https://github.com/wyx2685/v2node) 的二次开发，增加 Tsubasa UDP 流式节点支持，同时保留原有协议。
 
-**当前状态：开发测试版，非生产发布。** V2Board 专用 API、500 账户分片、用户独立凭据、流量幂等账本、独立订阅已在本地隔离夹具联调；原版 Laravel 8 的安全依赖审核仍阻断正式环境验收。真实 V2Board / MySQL / Webman / 管理 UI / Yamabiko 手机端及正式服务器尚未完整验证。不要覆盖生产节点或运行上游的一键安装脚本来安装本分支。
+**当前状态：开发测试版，非生产发布。** V2Board 专用 API、500 账户分片、用户独立凭据、流量幂等账本、独立订阅已在本地隔离夹具联调；原版 Laravel 8 的安全依赖审核仍阻断正式环境验收。Laravel 13 / MariaDB 私有 Uppcoder 测试站已验证节点创建和脚本重新读取；真实公网节点、Webman 正式迁移、Yamabiko 手机端及正式服务器尚未完整验证。不要覆盖生产节点或运行上游的一键安装脚本来安装本分支。
 
 ## 支持范围
 
@@ -30,7 +30,17 @@ bash script/build-tsubasa-release.sh
 
 Linux amd64 / arm64 专用 tar.gz 含程序、两套 LICENSE 及 Tsubasa NOTICE，另有 SHA-256。仓库独立手动 GitHub Actions 工作流只生成验证 artifacts，不创建 GitHub Release。
 
-**目前没有已验收的固定 Release/tag，暂不提供生产一键安装命令。** `script/install-tsubasa.sh` 默认仅预检，必须由管理员指定审核过的 repo、tag、SHA-256、安装目录及明确 `--apply`，不会修改配置、systemd、服务或防火墙。
+### Tsubasa 一键安装（开发测试）
+
+新版 V2Board 原生 V2node 节点抽屉提交后，显示一行命令，格式与旧节点相同：
+
+```bash
+wget -N https://raw.githubusercontent.com/janky88/new_v2node/main/script/install-tsubasa-oneclick.sh && bash install-tsubasa-oneclick.sh --api-host 'https://YOUR-PANEL' --node-id 1 --api-key 'YOUR-POOL-INSTALL-KEY'
+```
+
+请以面板生成的固定提交链接及真实参数为准，不要手工使用示例密钥。安装密钥与运行中的各分片凭据严格区分，HTTPS 获取整个池的配置。Linux amd64 / arm64 + systemd；Debian/Ubuntu 缺少必要命令时安装依赖。优先使用固定预览 Release 校验 SHA-256；预览包尚未发布时，自动下载官方已校验 Go 1.27.5 并编译固定源代码提交。不会覆盖其他 V2node 服务或已有池。附加 `--check` 只获取并校验配置，不安装、不启动。节点仍默认停用，在部署后由管理员启用、开放对应 UDP 端口。
+
+旧 `script/install-tsubasa.sh` 保留为独立的审核包安装工具，不是新版面板生成的指令。测试流程与正式部署仍要区分，真实公网吞吐及手机端未验收。
 
 ## 许可
 
